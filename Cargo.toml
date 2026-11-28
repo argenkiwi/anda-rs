@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "examples/*"]
+
 [package]
 name = "anda"
 version = "0.1.0"
@@ -5,14 +8,3 @@ edition = "2024"
 description = "Programs as graphs: atomic nodes connected declaratively by their outcomes."
 
 [dependencies]
-
-[dev-dependencies]
-rand = "0.9"
-
-[[example]]
-name = "counter"
-test = true
-
-[[example]]
-name = "doubler"
-test = true

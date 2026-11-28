@@ -1,6 +1,6 @@
 use anda::Node;
+use anda_shared::ports::Console;
 
-use crate::shared::ports::Console;
 use crate::state::State;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,7 +30,7 @@ impl<E: Console> Node<State, E> for DiffNode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shared::env::ScriptedEnv;
+    use anda_shared::env::ScriptedEnv;
 
     #[test]
     fn prints_difference_and_is_done() {

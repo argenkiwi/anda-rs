@@ -1,17 +1,17 @@
-use crate::shared::value::Value;
+use anda_shared::value::Value;
 
-/// Shared state passed through every node of the counter program.
+/// Shared state passed through every node of the countdown program.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct State {
-    pub count: i64,
+    pub remaining: i64,
 }
 
 impl Value for State {
     fn value(&self) -> i64 {
-        self.count
+        self.remaining
     }
 
     fn value_mut(&mut self) -> &mut i64 {
-        &mut self.count
+        &mut self.remaining
     }
 }

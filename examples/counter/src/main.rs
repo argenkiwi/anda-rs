@@ -11,11 +11,9 @@
 //!       Valid/Empty  └───────┘                  └──────┘
 //! ```
 //!
-//! START and COUNT are shared with the doubler example (`examples/shared`);
+//! START and COUNT come from the `anda-shared` crate (`examples/shared`);
 //! COUNT is a [`TickNode`] whose operation is "add one".
 
-#[path = "../shared/mod.rs"]
-mod shared;
 mod nodes;
 mod state;
 
@@ -23,12 +21,12 @@ use std::io;
 use std::time::Duration;
 
 use anda::{BuildError, Graph, GraphBuilder};
+use anda_shared::env::SystemEnv;
+use anda_shared::nodes::start::{StartNode, StartOutcome};
+use anda_shared::nodes::tick::{TickNode, TickOutcome};
+use anda_shared::ports::{Chance, Clock, Console};
 
 use nodes::StopNode;
-use shared::env::SystemEnv;
-use shared::nodes::start::{StartNode, StartOutcome};
-use shared::nodes::tick::{TickNode, TickOutcome};
-use shared::ports::{Chance, Clock, Console};
 use state::State;
 
 /// Chance that COUNT moves to STOP after each tick.
@@ -74,8 +72,8 @@ fn main() -> Result<(), BuildError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::env::ScriptedEnv;
-    use shared::nodes::start::DEFAULT_START;
+    use anda_shared::env::ScriptedEnv;
+    use anda_shared::nodes::start::DEFAULT_START;
 
     #[test]
     fn full_program_counts_until_stop() {

@@ -2,7 +2,7 @@ use std::io::{self, BufRead, Write};
 use std::thread;
 use std::time::Duration;
 
-use crate::shared::ports::{Chance, Clock, Console};
+use crate::ports::{Chance, Clock, Console};
 
 /// The real world: a line reader (usually stdin), stdout, the system clock
 /// and the thread RNG.

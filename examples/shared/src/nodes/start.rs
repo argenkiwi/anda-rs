@@ -1,7 +1,7 @@
 use anda::Node;
 
-use crate::shared::ports::Console;
-use crate::shared::value::Value;
+use crate::ports::Console;
+use crate::value::Value;
 
 /// Starting value used when the user enters nothing.
 pub const DEFAULT_START: i64 = 0;
@@ -56,7 +56,7 @@ impl<S: Value, E: Console> Node<S, E> for StartNode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shared::env::ScriptedEnv;
+    use crate::env::ScriptedEnv;
     use anda::GraphBuilder;
 
     #[derive(Debug, Default)]

@@ -1,0 +1,10 @@
+[package]
+name = "anda-shared"
+version = "0.1.0"
+edition = "2024"
+description = "Ports, environments and nodes shared by the anda example graphs."
+publish = false
+
+[dependencies]
+anda = { path = "../.." }
+rand = "0.9"

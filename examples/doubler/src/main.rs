@@ -11,25 +11,23 @@
 //!       Valid/Empty  └──────────┘            └────────┘                   └──────┘
 //! ```
 //!
-//! START and DOUBLE reuse the counter's nodes (`examples/shared`); DOUBLE is
+//! START and DOUBLE reuse the counter's nodes (the `anda-shared` crate, `examples/shared`); DOUBLE is
 //! a [`TickNode`] whose operation is "multiply by two". REMEMBER and DIFF
 //! are doubler-only and work on the doubler-only `original` field.
 
 mod nodes;
-#[path = "../shared/mod.rs"]
-mod shared;
 mod state;
 
 use std::io;
 use std::time::Duration;
 
 use anda::{BuildError, Graph, GraphBuilder};
+use anda_shared::env::SystemEnv;
+use anda_shared::nodes::start::{StartNode, StartOutcome};
+use anda_shared::nodes::tick::{TickNode, TickOutcome};
+use anda_shared::ports::{Chance, Clock, Console};
 
 use nodes::{DiffNode, RememberNode, RememberOutcome};
-use shared::env::SystemEnv;
-use shared::nodes::start::{StartNode, StartOutcome};
-use shared::nodes::tick::{TickNode, TickOutcome};
-use shared::ports::{Chance, Clock, Console};
 use state::State;
 
 /// Chance that DOUBLE moves to DIFF after each tick.
@@ -77,7 +75,7 @@ fn main() -> Result<(), BuildError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::env::ScriptedEnv;
+    use anda_shared::env::ScriptedEnv;
 
     #[test]
     fn full_program_doubles_until_stop() {

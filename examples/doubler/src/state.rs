@@ -1,4 +1,4 @@
-use crate::shared::value::Value;
+use anda_shared::value::Value;
 
 /// State of the doubler program. Shared nodes only see `current` (through
 /// [`Value`]); `original` is doubler-only state.

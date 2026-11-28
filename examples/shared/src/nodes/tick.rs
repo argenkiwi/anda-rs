@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use anda::Node;
 
-use crate::shared::ports::{Chance, Clock, Console};
-use crate::shared::value::Value;
+use crate::ports::{Chance, Clock, Console};
+use crate::value::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TickOutcome {
@@ -49,7 +49,7 @@ impl<S: Value, E: Console + Clock + Chance> Node<S, E> for TickNode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shared::env::ScriptedEnv;
+    use crate::env::ScriptedEnv;
 
     struct N(i64);
     impl Value for N {

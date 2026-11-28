@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::time::Duration;
 
-use crate::shared::ports::{Chance, Clock, Console};
+use crate::ports::{Chance, Clock, Console};
 
 /// Deterministic environment for tests: input lines and dice rolls are
 /// scripted up front, output is captured and sleeping is instant.
