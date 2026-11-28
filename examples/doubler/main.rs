@@ -15,8 +15,7 @@
 //! a [`TickNode`] whose operation is "multiply by two". REMEMBER and DIFF
 //! are doubler-only and work on the doubler-only `original` field.
 
-mod diff;
-mod remember;
+mod nodes;
 #[path = "../shared/mod.rs"]
 mod shared;
 mod state;
@@ -26,11 +25,11 @@ use std::time::Duration;
 
 use anda::{BuildError, Graph, GraphBuilder};
 
-use diff::DiffNode;
-use remember::{RememberNode, RememberOutcome};
-use shared::env::{Chance, Clock, Console, SystemEnv};
-use shared::start::{StartNode, StartOutcome};
-use shared::tick::{TickNode, TickOutcome};
+use nodes::{DiffNode, RememberNode, RememberOutcome};
+use shared::env::SystemEnv;
+use shared::nodes::start::{StartNode, StartOutcome};
+use shared::nodes::tick::{TickNode, TickOutcome};
+use shared::ports::{Chance, Clock, Console};
 use state::State;
 
 /// Chance that DOUBLE moves to DIFF after each tick.

@@ -16,19 +16,20 @@
 
 #[path = "../shared/mod.rs"]
 mod shared;
+mod nodes;
 mod state;
-mod stop;
 
 use std::io;
 use std::time::Duration;
 
 use anda::{BuildError, Graph, GraphBuilder};
 
-use shared::env::{Chance, Clock, Console, SystemEnv};
-use shared::start::{StartNode, StartOutcome};
-use shared::tick::{TickNode, TickOutcome};
+use nodes::StopNode;
+use shared::env::SystemEnv;
+use shared::nodes::start::{StartNode, StartOutcome};
+use shared::nodes::tick::{TickNode, TickOutcome};
+use shared::ports::{Chance, Clock, Console};
 use state::State;
-use stop::StopNode;
 
 /// Chance that COUNT moves to STOP after each tick.
 const STOP_PROBABILITY: f64 = 0.2;
@@ -74,7 +75,7 @@ fn main() -> Result<(), BuildError> {
 mod tests {
     use super::*;
     use shared::env::ScriptedEnv;
-    use shared::start::DEFAULT_START;
+    use shared::nodes::start::DEFAULT_START;
 
     #[test]
     fn full_program_counts_until_stop() {

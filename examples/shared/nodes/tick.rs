@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use anda::Node;
 
-use super::env::{Chance, Clock, Console};
-use super::value::Value;
+use crate::shared::ports::{Chance, Clock, Console};
+use crate::shared::value::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TickOutcome {

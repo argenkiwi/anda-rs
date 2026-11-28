@@ -1,7 +1,7 @@
 use anda::Node;
 
-use super::env::Console;
-use super::value::Value;
+use crate::shared::ports::Console;
+use crate::shared::value::Value;
 
 /// Starting value used when the user enters nothing.
 pub const DEFAULT_START: i64 = 0;
