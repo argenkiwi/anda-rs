@@ -1,5 +1,6 @@
 use nodo::Node;
 
+use crate::shared::env::Console;
 use crate::state::State;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -11,11 +12,11 @@ pub enum StopOutcome {
 /// which ends the program.
 pub struct StopNode;
 
-impl Node<State> for StopNode {
+impl<E: Console> Node<State, E> for StopNode {
     type Outcome = StopOutcome;
 
-    fn run(&mut self, state: State) -> (State, StopOutcome) {
-        println!("Final count: {}", state.count);
+    fn run(&mut self, state: State, console: &mut E) -> (State, StopOutcome) {
+        console.write_line(&format!("Final count: {}", state.count));
         (state, StopOutcome::Done)
     }
 }
@@ -23,11 +24,14 @@ impl Node<State> for StopNode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::env::ScriptedEnv;
 
     #[test]
-    fn passes_state_through_and_is_done() {
-        let (state, outcome) = StopNode.run(State { count: 9 });
+    fn prints_final_count_and_is_done() {
+        let mut env = ScriptedEnv::new("", &[]);
+        let (state, outcome) = StopNode.run(State { count: 9 }, &mut env);
         assert_eq!(state.count, 9);
         assert_eq!(outcome, StopOutcome::Done);
+        assert_eq!(env.lines(), vec!["Final count: 9"]);
     }
 }
