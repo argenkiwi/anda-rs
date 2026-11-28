@@ -24,7 +24,7 @@ mod state;
 use std::io;
 use std::time::Duration;
 
-use nodo::{BuildError, Graph, GraphBuilder};
+use anda::{BuildError, Graph, GraphBuilder};
 
 use diff::DiffNode;
 use remember::{RememberNode, RememberOutcome};

@@ -22,7 +22,7 @@ mod stop;
 use std::io;
 use std::time::Duration;
 
-use nodo::{BuildError, Graph, GraphBuilder};
+use anda::{BuildError, Graph, GraphBuilder};
 
 use shared::env::{Chance, Clock, Console, SystemEnv};
 use shared::start::{StartNode, StartOutcome};

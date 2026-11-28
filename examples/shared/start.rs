@@ -1,4 +1,4 @@
-use nodo::Node;
+use anda::Node;
 
 use super::env::Console;
 use super::value::Value;
@@ -57,7 +57,7 @@ impl<S: Value, E: Console> Node<S, E> for StartNode {
 mod tests {
     use super::*;
     use crate::shared::env::ScriptedEnv;
-    use nodo::GraphBuilder;
+    use anda::GraphBuilder;
 
     #[derive(Debug, Default)]
     struct N(i64);

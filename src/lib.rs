@@ -1,4 +1,4 @@
-//! # nodo
+//! # anda
 //!
 //! Programs as graphs.
 //!
@@ -22,13 +22,13 @@
 //!   `impl<S: HasCount> Node<S> for Inc`) instead of a concrete state type.
 //! - Side effects (I/O, clocks, randomness, network, storage, ...) go through
 //!   an *environment* `E`, passed as `&mut E` to every node by
-//!   [`Graph::run`]. nodo doesn't define any effect traits: the application
+//!   [`Graph::run`]. anda doesn't define any effect traits: the application
 //!   picks `E` (usually a type implementing its own effect traits) and nodes
 //!   bound `E` by the effects they use. Pure graphs use `E = ()`. Tests swap
 //!   in a scripted environment.
 //!
 //! ```
-//! use nodo::{GraphBuilder, Node};
+//! use anda::{GraphBuilder, Node};
 //!
 //! struct Inc;
 //! #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

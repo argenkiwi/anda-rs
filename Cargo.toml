@@ -1,5 +1,5 @@
 [package]
-name = "nodo"
+name = "anda"
 version = "0.1.0"
 edition = "2024"
 description = "Programs as graphs: atomic nodes connected declaratively by their outcomes."
