@@ -3,5 +3,5 @@
 mod diff;
 mod remember;
 
-pub use diff::DiffNode;
+pub use diff::{DiffNode, DiffOutcome};
 pub use remember::{RememberNode, RememberOutcome};

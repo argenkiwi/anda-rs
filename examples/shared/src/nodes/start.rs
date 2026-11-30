@@ -46,7 +46,9 @@ impl<S: Value, E: Console> Node<S, E> for StartNode {
                 (state, StartOutcome::Valid)
             }
             Err(_) => {
-                console.write_line(&format!("'{text}' is not a valid number, please try again."));
+                console.write_line(&format!(
+                    "'{text}' is not a valid number, please try again."
+                ));
                 (state, StartOutcome::Invalid)
             }
         }
@@ -57,7 +59,7 @@ impl<S: Value, E: Console> Node<S, E> for StartNode {
 mod tests {
     use super::*;
     use crate::env::ScriptedEnv;
-    use anda::GraphBuilder;
+    use anda::{Graph, Next, Routed};
 
     #[derive(Debug, Default)]
     struct N(i64);
@@ -100,11 +102,18 @@ mod tests {
 
     #[test]
     fn invalid_input_reprompts_until_valid() {
-        let mut g = GraphBuilder::new();
-        let start = g.add("start", StartNode);
-        g.on(start, StartOutcome::Invalid, start).entry(start);
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        enum Id {
+            Start,
+        }
+        fn node(_: Id) -> Routed<N, ScriptedEnv, Id> {
+            Routed::new(StartNode, |o| match o {
+                StartOutcome::Invalid => Next::To(Id::Start),
+                StartOutcome::Empty | StartOutcome::Valid | StartOutcome::IoError => Next::End,
+            })
+        }
         let mut env = ScriptedEnv::new("abc\n1.5\n12\n", &[]);
-        let exit = g.build().unwrap().run(N::default(), &mut env);
+        let exit = Graph::new(Id::Start, node).run(N::default(), &mut env);
         assert_eq!(exit.outcome, "Valid");
         assert_eq!(exit.state.value(), 12);
         assert_eq!(exit.steps, 3);

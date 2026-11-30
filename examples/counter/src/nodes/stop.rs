@@ -8,8 +8,8 @@ pub enum StopOutcome {
     Done,
 }
 
-/// Displays the final count. Its only outcome is meant to be left unbound,
-/// which ends the program.
+/// Displays the final count. Its only outcome is meant to be routed to
+/// `Next::End`.
 pub struct StopNode;
 
 impl<E: Console> Node<State, E> for StopNode {

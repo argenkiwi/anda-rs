@@ -2,4 +2,4 @@
 
 mod stop;
 
-pub use stop::StopNode;
+pub use stop::{StopNode, StopOutcome};

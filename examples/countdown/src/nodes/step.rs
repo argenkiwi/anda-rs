@@ -8,8 +8,8 @@ use anda_shared::value::Value;
 pub enum StepOutcome {
     /// Counted down by one; more to go.
     Continue,
-    /// Reached zero (or started at or below it). Meant to be left unbound,
-    /// which ends the program.
+    /// Reached zero (or started at or below it). Meant to be routed to
+    /// `Next::End`.
     Done,
 }
 

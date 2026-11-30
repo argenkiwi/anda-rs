@@ -6,14 +6,25 @@
 //!   returns an output plus an *outcome*.
 //! - Each node type declares its own outcome enum (e.g. `Done`, `Error`,
 //!   `Cancel`), so a node can have one or more outcomes.
-//! - A [`GraphBuilder`] declaratively binds `(node, outcome) -> node`.
-//!   Bindings are directional.
-//! - A program ends as soon as a node produces an outcome that isn't bound to
-//!   any other node.
+//! - A graph is keyed by an enum of node names (`K`). A factory function
+//!   `fn(K) -> Routed<S, E, K>` matches on `K` and returns each node together
+//!   with a *router* mapping every outcome of that node to [`Next::To`] another
+//!   node or to [`Next::End`].
+//! - A program ends when a router returns [`Next::End`].
+//!
+//! Because the factory and the routers are plain `match` expressions, the
+//! compiler enforces that every node is defined, every outcome is routed and
+//! every target is a declared node. Nothing is left implicit.
 //!
 //! All nodes in a graph share one state type `S`: each node receives the
 //! current state as its input and returns the (possibly updated) state as its
 //! output.
+//!
+//! ## Lazy instantiation
+//!
+//! The factory is called the first time a node is reached and the node is
+//! kept for the lifetime of the [`Graph`] (so it is shared across runs of the
+//! same graph). Nodes that are never reached are never constructed.
 //!
 //! ## Reuse and side effects
 //!
@@ -28,10 +39,10 @@
 //!   in a scripted environment.
 //!
 //! ```
-//! use anda::{GraphBuilder, Node};
+//! use anda::{Graph, Next, Node, Routed};
 //!
 //! struct Inc;
-//! #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+//! #[derive(Clone, Copy, Debug)]
 //! enum IncOutcome { Again, Done }
 //!
 //! impl Node<u32> for Inc {
@@ -42,232 +53,175 @@
 //!     }
 //! }
 //!
-//! let mut g = GraphBuilder::new();
-//! let inc = g.add("inc", Inc);
-//! g.on(inc, IncOutcome::Again, inc) // IncOutcome::Done is unbound -> program ends
-//!  .entry(inc);
+//! #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+//! enum Id { Inc }
 //!
-//! let exit = g.build().unwrap().run(0, &mut ());
+//! fn node(id: Id) -> Routed<u32, (), Id> {
+//!     match id {
+//!         Id::Inc => Routed::new(Inc, |o| match o {
+//!             IncOutcome::Again => Next::To(Id::Inc),
+//!             IncOutcome::Done => Next::End,
+//!         }),
+//!     }
+//! }
+//!
+//! let exit = Graph::new(Id::Inc, node).run(0, &mut ());
 //! assert_eq!(exit.state, 3);
 //! assert_eq!(exit.outcome, "Done");
 //! ```
+//!
+//! Forgetting to route an outcome is a compile error:
+//!
+//! ```compile_fail
+//! # use anda::{Next, Node, Routed};
+//! # struct N;
+//! # #[derive(Clone, Copy, Debug)] enum O { A, B }
+//! # impl Node<()> for N { type Outcome = O; fn run(&mut self, s: (), _: &mut ()) -> ((), O) { (s, O::A) } }
+//! # #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] enum Id { N }
+//! fn node(id: Id) -> Routed<(), (), Id> {
+//!     match id {
+//!         Id::N => Routed::new(N, |o| match o { O::A => Next::End }), // O::B is missing
+//!     }
+//! }
+//! ```
 
-use std::any::Any;
 use std::collections::HashMap;
-use std::fmt::{self, Debug};
+use std::fmt::Debug;
 use std::hash::Hash;
 use std::marker::PhantomData;
 
 /// An atomic unit of domain logic.
 ///
 /// A node takes the program state as input and returns the (possibly
-/// updated) state together with one of its outcomes. The graph uses the
-/// outcome to decide which node runs next.
+/// updated) state together with one of its outcomes. The node's router uses
+/// the outcome to decide which node runs next.
 ///
 /// `E` is the environment through which the node performs side effects; see
 /// the [crate docs](crate#reuse-and-side-effects).
 pub trait Node<S, E = ()> {
     /// The outcomes this node can produce, usually a field-less enum.
-    type Outcome: Copy + Eq + Hash + Debug + 'static;
+    type Outcome: Copy + Debug + 'static;
 
     fn run(&mut self, input: S, env: &mut E) -> (S, Self::Outcome);
 }
 
-/// Untyped identifier of a node inside one graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct NodeId(usize);
-
-/// Typed handle to a node added to a [`GraphBuilder`].
-///
-/// The type parameter makes sure [`GraphBuilder::on`] only accepts outcomes
-/// that belong to this node.
-pub struct NodeHandle<N> {
-    id: NodeId,
-    _node: PhantomData<fn() -> N>,
+/// Where the program goes after a node produced an outcome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next<K> {
+    /// Run the node with this name next.
+    To(K),
+    /// End the program.
+    End,
 }
 
-impl<N> NodeHandle<N> {
-    pub fn id(&self) -> NodeId {
-        self.id
-    }
+/// What a type-erased node decided after running.
+enum Flow<K> {
+    To(K),
+    /// The program ends; carries the outcome's `Debug` form.
+    End(String),
 }
 
-impl<N> Clone for NodeHandle<N> {
-    fn clone(&self) -> Self {
-        *self
-    }
+/// Type-erased node together with its router.
+trait Step<S, E, K> {
+    fn step(&mut self, input: S, env: &mut E) -> (S, Flow<K>);
 }
 
-impl<N> Copy for NodeHandle<N> {}
-
-impl<N> Debug for NodeHandle<N> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("NodeHandle").field(&self.id.0).finish()
-    }
-}
-
-impl<N> From<NodeHandle<N>> for NodeId {
-    fn from(handle: NodeHandle<N>) -> Self {
-        handle.id
-    }
-}
-
-/// Type-erased node together with its outgoing edges.
-trait Step<S, E> {
-    fn name(&self) -> &'static str;
-    /// Runs the node; returns the new state, the next node (if the outcome
-    /// is bound) and the outcome's name.
-    fn step(&mut self, input: S, env: &mut E) -> (S, Option<NodeId>, String);
-    fn as_any_mut(&mut self) -> &mut dyn Any;
-}
-
-struct Bound<S, E, N: Node<S, E>> {
-    name: &'static str,
+struct Bound<S, E, K, N, R> {
     node: N,
-    edges: HashMap<N::Outcome, NodeId>,
-    _marker: PhantomData<fn(S, &mut E) -> S>,
+    router: R,
+    _marker: PhantomData<fn(S, &mut E) -> K>,
 }
 
-impl<S: 'static, E: 'static, N: Node<S, E> + 'static> Step<S, E> for Bound<S, E, N> {
-    fn name(&self) -> &'static str {
-        self.name
-    }
-
-    fn step(&mut self, input: S, env: &mut E) -> (S, Option<NodeId>, String) {
+impl<S, E, K, N, R> Step<S, E, K> for Bound<S, E, K, N, R>
+where
+    N: Node<S, E>,
+    R: Fn(N::Outcome) -> Next<K>,
+{
+    fn step(&mut self, input: S, env: &mut E) -> (S, Flow<K>) {
         let (output, outcome) = self.node.run(input, env);
-        let next = self.edges.get(&outcome).copied();
-        (output, next, format!("{outcome:?}"))
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
-}
-
-/// Errors detected when building a graph.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BuildError {
-    /// [`GraphBuilder::entry`] was never called.
-    NoEntry,
-}
-
-impl fmt::Display for BuildError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            BuildError::NoEntry => f.write_str("graph has no entry node"),
-        }
+        let flow = match (self.router)(outcome) {
+            Next::To(next) => Flow::To(next),
+            // Only format the outcome when the program ends.
+            Next::End => Flow::End(format!("{outcome:?}")),
+        };
+        (output, flow)
     }
 }
 
-impl std::error::Error for BuildError {}
+/// A node bundled with its router, as returned by a graph's node factory.
+pub struct Routed<S, E, K>(Box<dyn Step<S, E, K>>);
 
-/// Declares nodes and the bindings between their outcomes.
-pub struct GraphBuilder<S, E = ()> {
-    nodes: Vec<Box<dyn Step<S, E>>>,
-    entry: Option<NodeId>,
-}
-
-impl<S: 'static, E: 'static> Default for GraphBuilder<S, E> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<S: 'static, E: 'static> GraphBuilder<S, E> {
-    pub fn new() -> Self {
-        Self {
-            nodes: Vec::new(),
-            entry: None,
-        }
-    }
-
-    /// Adds a node and returns a typed handle to it. `name` is used in
-    /// [`Exit`] for diagnostics.
-    pub fn add<N: Node<S, E> + 'static>(&mut self, name: &'static str, node: N) -> NodeHandle<N> {
-        let id = NodeId(self.nodes.len());
-        self.nodes.push(Box::new(Bound {
-            name,
+impl<S: 'static, E: 'static, K: 'static> Routed<S, E, K> {
+    /// Pairs `node` with `router`, which must handle every outcome of the
+    /// node. Write the router as a `match` so the compiler checks that.
+    pub fn new<N, R>(node: N, router: R) -> Self
+    where
+        N: Node<S, E> + 'static,
+        R: Fn(N::Outcome) -> Next<K> + 'static,
+    {
+        Self(Box::new(Bound {
             node,
-            edges: HashMap::new(),
+            router,
             _marker: PhantomData,
-        }));
-        NodeHandle {
-            id,
-            _node: PhantomData,
-        }
-    }
-
-    /// Binds `outcome` of node `from` to node `to`. Binding the same
-    /// `(from, outcome)` again replaces the earlier binding.
-    pub fn on<N: Node<S, E> + 'static>(
-        &mut self,
-        from: NodeHandle<N>,
-        outcome: N::Outcome,
-        to: impl Into<NodeId>,
-    ) -> &mut Self {
-        let to = to.into();
-        let bound = self.nodes[from.id.0]
-            .as_any_mut()
-            .downcast_mut::<Bound<S, E, N>>()
-            .expect("NodeHandle does not belong to this GraphBuilder");
-        bound.edges.insert(outcome, to);
-        self
-    }
-
-    /// Sets the node the program starts from.
-    pub fn entry(&mut self, node: impl Into<NodeId>) -> &mut Self {
-        self.entry = Some(node.into());
-        self
-    }
-
-    pub fn build(self) -> Result<Graph<S, E>, BuildError> {
-        let entry = self.entry.ok_or(BuildError::NoEntry)?;
-        Ok(Graph {
-            nodes: self.nodes,
-            entry,
-        })
+        }))
     }
 }
 
 /// How a program ended.
 #[derive(Debug)]
-pub struct Exit<S> {
+pub struct Exit<S, K> {
     /// Output of the last node that ran.
     pub state: S,
     /// Name of the last node that ran.
-    pub last_node: &'static str,
-    /// The unbound outcome that ended the program (its `Debug` form).
+    pub last_node: K,
+    /// The outcome routed to [`Next::End`] (its `Debug` form).
     pub outcome: String,
     /// How many node executions happened.
     pub steps: usize,
 }
 
-/// A built, runnable program.
-pub struct Graph<S, E = ()> {
-    nodes: Vec<Box<dyn Step<S, E>>>,
-    entry: NodeId,
+/// A runnable program.
+pub struct Graph<S, E, K> {
+    entry: K,
+    factory: fn(K) -> Routed<S, E, K>,
+    /// Nodes instantiated so far.
+    nodes: HashMap<K, Routed<S, E, K>>,
 }
 
-impl<S, E> Graph<S, E> {
-    /// Runs from the entry node until a node produces an unbound outcome.
+impl<S, E, K: Copy + Eq + Hash> Graph<S, E, K> {
+    /// Creates a graph that starts at `entry`. `factory` builds the node with
+    /// a given name, on first use.
+    pub fn new(entry: K, factory: fn(K) -> Routed<S, E, K>) -> Self {
+        Self {
+            entry,
+            factory,
+            nodes: HashMap::new(),
+        }
+    }
+
+    /// Runs from the entry node until a router returns [`Next::End`].
     /// Every node performs its side effects through `env`.
-    pub fn run(&mut self, input: S, env: &mut E) -> Exit<S> {
+    pub fn run(&mut self, input: S, env: &mut E) -> Exit<S, K> {
+        let factory = self.factory;
         let mut current = self.entry;
         let mut state = input;
         let mut steps = 0;
         loop {
-            let node = &mut self.nodes[current.0];
-            let (output, next, outcome) = node.step(state, env);
+            let node = self
+                .nodes
+                .entry(current)
+                .or_insert_with(|| factory(current));
+            let (output, flow) = node.0.step(state, env);
             steps += 1;
-            match next {
-                Some(next) => {
+            match flow {
+                Flow::To(next) => {
                     state = output;
                     current = next;
                 }
-                None => {
+                Flow::End(outcome) => {
                     return Exit {
                         state: output,
-                        last_node: node.name(),
+                        last_node: current,
                         outcome,
                         steps,
                     };
@@ -280,32 +234,35 @@ impl<S, E> Graph<S, E> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    type Trace = Vec<&'static str>;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Done {
         Done,
     }
 
     /// Appends its tag to the trace.
     struct Tag(&'static str);
-    impl<E> Node<Vec<&'static str>, E> for Tag {
+    impl<E> Node<Trace, E> for Tag {
         type Outcome = Done;
-        fn run(&mut self, mut trace: Vec<&'static str>, _: &mut E) -> (Vec<&'static str>, Done) {
+        fn run(&mut self, mut trace: Trace, _: &mut E) -> (Trace, Done) {
             trace.push(self.0);
             (trace, Done::Done)
         }
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Parity {
         Even,
         Odd,
     }
 
     struct CheckParity;
-    impl Node<Vec<&'static str>> for CheckParity {
+    impl Node<Trace> for CheckParity {
         type Outcome = Parity;
-        fn run(&mut self, trace: Vec<&'static str>, _: &mut ()) -> (Vec<&'static str>, Parity) {
+        fn run(&mut self, trace: Trace, _: &mut ()) -> (Trace, Parity) {
             let p = if trace.len().is_multiple_of(2) {
                 Parity::Even
             } else {
@@ -315,7 +272,7 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Loop {
         Again,
         Finished,
@@ -339,92 +296,127 @@ mod tests {
 
     /// Records every node's tag into the environment instead of the state.
     struct Log(&'static str);
-    impl Node<(), Vec<&'static str>> for Log {
+    impl Node<(), Trace> for Log {
         type Outcome = Done;
-        fn run(&mut self, _: (), log: &mut Vec<&'static str>) -> ((), Done) {
+        fn run(&mut self, _: (), log: &mut Trace) -> ((), Done) {
             log.push(self.0);
             ((), Done::Done)
         }
     }
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    enum Abc {
+        A,
+        B,
+        C,
+    }
+
+    fn linear(id: Abc) -> Routed<Trace, (), Abc> {
+        match id {
+            Abc::A => Routed::new(Tag("a"), |Done::Done| Next::To(Abc::B)),
+            Abc::B => Routed::new(Tag("b"), |Done::Done| Next::To(Abc::C)),
+            Abc::C => Routed::new(Tag("c"), |Done::Done| Next::End),
+        }
+    }
+
     #[test]
-    fn linear_graph_ends_on_unbound_outcome() {
-        let mut g = GraphBuilder::<_, ()>::new();
-        let a = g.add("a", Tag("a"));
-        let b = g.add("b", Tag("b"));
-        let c = g.add("c", Tag("c"));
-        g.on(a, Done::Done, b).on(b, Done::Done, c).entry(a);
-        let exit = g.build().unwrap().run(vec![], &mut ());
+    fn linear_graph_ends_on_end() {
+        let exit = Graph::new(Abc::A, linear).run(vec![], &mut ());
         assert_eq!(exit.state, vec!["a", "b", "c"]);
-        assert_eq!(exit.last_node, "c");
+        assert_eq!(exit.last_node, Abc::C);
         assert_eq!(exit.outcome, "Done");
         assert_eq!(exit.steps, 3);
     }
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    enum Solo {
+        Count,
+    }
+
     #[test]
-    fn self_loop_runs_until_unbound() {
-        let mut g = GraphBuilder::new();
-        let n = g.add("count", CountTo(1000));
-        g.on(n, Loop::Again, n).entry(n);
-        let exit = g.build().unwrap().run(0, &mut ());
+    fn self_loop_runs_until_end() {
+        fn node(_: Solo) -> Routed<u32, (), Solo> {
+            Routed::new(CountTo(1000), |o| match o {
+                Loop::Again => Next::To(Solo::Count),
+                Loop::Finished => Next::End,
+            })
+        }
+        let exit = Graph::new(Solo::Count, node).run(0, &mut ());
         assert_eq!(exit.state, 1000);
         assert_eq!(exit.steps, 1000);
         assert_eq!(exit.outcome, "Finished");
     }
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    enum Branch {
+        Check,
+        Even,
+        Odd,
+    }
+
+    fn branching(id: Branch) -> Routed<Trace, (), Branch> {
+        match id {
+            Branch::Check => Routed::new(CheckParity, |o| match o {
+                Parity::Even => Next::To(Branch::Even),
+                Parity::Odd => Next::To(Branch::Odd),
+            }),
+            Branch::Even => Routed::new(Tag("even"), |Done::Done| Next::End),
+            Branch::Odd => Routed::new(Tag("odd"), |Done::Done| Next::End),
+        }
+    }
+
     #[test]
     fn branching_follows_outcome() {
-        let build = || {
-            let mut g = GraphBuilder::new();
-            let check = g.add("check", CheckParity);
-            let even = g.add("even", Tag("even"));
-            let odd = g.add("odd", Tag("odd"));
-            g.on(check, Parity::Even, even)
-                .on(check, Parity::Odd, odd)
-                .entry(check);
-            g.build().unwrap()
-        };
+        let build = || Graph::new(Branch::Check, branching);
         assert_eq!(build().run(vec![], &mut ()).state, vec!["even"]);
         assert_eq!(build().run(vec!["x"], &mut ()).state, vec!["x", "odd"]);
     }
 
     #[test]
-    fn missing_entry_is_an_error() {
-        let mut g = GraphBuilder::<u32>::new();
-        g.add("count", CountTo(1));
-        assert_eq!(g.build().err(), Some(BuildError::NoEntry));
-    }
-
-    #[test]
-    fn rebinding_replaces_previous_edge() {
-        let mut g = GraphBuilder::<_, ()>::new();
-        let a = g.add("a", Tag("a"));
-        let b = g.add("b", Tag("b"));
-        let c = g.add("c", Tag("c"));
-        g.on(a, Done::Done, b).on(a, Done::Done, c).entry(a);
-        let exit = g.build().unwrap().run(vec![], &mut ());
-        assert_eq!(exit.state, vec!["a", "c"]);
-    }
-
-    #[test]
-    fn entry_with_unbound_outcome_runs_once() {
-        let mut g = GraphBuilder::<_, ()>::new();
-        let a = g.add("a", Tag("a"));
-        g.entry(a);
-        let exit = g.build().unwrap().run(vec![], &mut ());
+    fn entry_ending_immediately_runs_once() {
+        fn node(id: Abc) -> Routed<Trace, (), Abc> {
+            match id {
+                Abc::A => Routed::new(Tag("a"), |Done::Done| Next::End),
+                _ => unreachable!("never reached"),
+            }
+        }
+        let exit = Graph::new(Abc::A, node).run(vec![], &mut ());
         assert_eq!(exit.state, vec!["a"]);
-        assert_eq!(exit.last_node, "a");
+        assert_eq!(exit.last_node, Abc::A);
         assert_eq!(exit.steps, 1);
     }
 
     #[test]
     fn environment_is_shared_across_nodes() {
-        let mut g = GraphBuilder::new();
-        let a = g.add("a", Log("a"));
-        let b = g.add("b", Log("b"));
-        g.on(a, Done::Done, b).entry(a);
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        enum Ab {
+            A,
+            B,
+        }
+        fn node(id: Ab) -> Routed<(), Trace, Ab> {
+            match id {
+                Ab::A => Routed::new(Log("a"), |Done::Done| Next::To(Ab::B)),
+                Ab::B => Routed::new(Log("b"), |Done::Done| Next::End),
+            }
+        }
         let mut log = Vec::new();
-        g.build().unwrap().run((), &mut log);
+        Graph::new(Ab::A, node).run((), &mut log);
         assert_eq!(log, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn nodes_are_instantiated_lazily_and_once() {
+        static BUILT: AtomicUsize = AtomicUsize::new(0);
+        fn node(id: Branch) -> Routed<Trace, (), Branch> {
+            BUILT.fetch_add(1, Ordering::SeqCst);
+            branching(id)
+        }
+        let mut g = Graph::new(Branch::Check, node);
+        // Check -> Even: Odd is never constructed.
+        g.run(vec![], &mut ());
+        assert_eq!(BUILT.load(Ordering::SeqCst), 2);
+        // Second run reuses both nodes.
+        g.run(vec![], &mut ());
+        assert_eq!(BUILT.load(Ordering::SeqCst), 2);
     }
 }

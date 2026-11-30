@@ -9,7 +9,7 @@ pub enum DiffOutcome {
 }
 
 /// Prints the difference between the final and the original number. Its only
-/// outcome is meant to be left unbound, which ends the program.
+/// outcome is meant to be routed to `Next::End`.
 pub struct DiffNode;
 
 impl<E: Console> Node<State, E> for DiffNode {

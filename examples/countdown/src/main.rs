@@ -7,7 +7,7 @@
 //!        ┌───────┐ │     ┌──────┐
 //!        │ START ├─┘     ▼      │
 //!        └───┬───┘   ┌──────┐   │ Done
-//!            └──────►│ STEP ├───┴──────► (unbound: end)
+//!            └──────►│ STEP ├───┴──────► (end)
 //!       Valid/Empty  └──────┘
 //! ```
 //!
@@ -20,7 +20,7 @@ mod state;
 use std::io;
 use std::time::Duration;
 
-use anda::{BuildError, Graph, GraphBuilder};
+use anda::{Graph, Next, Routed};
 use anda_shared::env::SystemEnv;
 use anda_shared::nodes::start::{StartNode, StartOutcome};
 use anda_shared::ports::{Clock, Console};
@@ -30,30 +30,43 @@ use state::State;
 
 const TICK: Duration = Duration::from_secs(1);
 
-/// Declares the program: nodes and how their outcomes connect.
-fn countdown_graph<E>() -> Result<Graph<State, E>, BuildError>
+/// Names of the nodes in the graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Id {
+    Start,
+    Step,
+}
+
+/// Declares the program: each node and where each of its outcomes leads. Both
+/// `match`es are exhaustive, so the compiler rejects an unrouted outcome or an
+/// undefined node. Nodes are built on first use.
+fn node<E>(id: Id) -> Routed<State, E, Id>
 where
     E: Console + Clock + 'static,
 {
-    let mut g = GraphBuilder::new();
-
-    let start = g.add("start", StartNode);
-    let step = g.add("step", StepNode { delay: TICK });
-
-    g.on(start, StartOutcome::Empty, step)
-        .on(start, StartOutcome::Valid, step)
-        .on(start, StartOutcome::Invalid, start)
-        .on(step, StepOutcome::Continue, step)
-        // StartOutcome::IoError and StepOutcome::Done are unbound: the program ends.
-        .entry(start);
-
-    g.build()
+    match id {
+        Id::Start => Routed::new(StartNode, |o| match o {
+            StartOutcome::Empty | StartOutcome::Valid => Next::To(Id::Step),
+            StartOutcome::Invalid => Next::To(Id::Start),
+            StartOutcome::IoError => Next::End,
+        }),
+        Id::Step => Routed::new(StepNode { delay: TICK }, |o| match o {
+            StepOutcome::Continue => Next::To(Id::Step),
+            StepOutcome::Done => Next::End,
+        }),
+    }
 }
 
-fn main() -> Result<(), BuildError> {
+fn countdown_graph<E>() -> Graph<State, E, Id>
+where
+    E: Console + Clock + 'static,
+{
+    Graph::new(Id::Start, node)
+}
+
+fn main() {
     let mut env = SystemEnv::new(io::stdin().lock());
-    countdown_graph()?.run(State::default(), &mut env);
-    Ok(())
+    countdown_graph().run(State::default(), &mut env);
 }
 
 #[cfg(test)]
@@ -64,8 +77,8 @@ mod tests {
     #[test]
     fn counts_down_to_zero_and_stops() {
         let mut env = ScriptedEnv::new("3\n", &[]);
-        let exit = countdown_graph().unwrap().run(State::default(), &mut env);
-        assert_eq!(exit.last_node, "step");
+        let exit = countdown_graph().run(State::default(), &mut env);
+        assert_eq!(exit.last_node, Id::Step);
         assert_eq!(exit.outcome, "Done");
         assert_eq!(exit.state.remaining, 0);
         assert_eq!(exit.steps, 5); // start + steps for 3, 2, 1, 0
@@ -80,7 +93,7 @@ mod tests {
     #[test]
     fn empty_input_starts_and_finishes_at_zero() {
         let mut env = ScriptedEnv::new("\n", &[]);
-        let exit = countdown_graph().unwrap().run(State::default(), &mut env);
+        let exit = countdown_graph().run(State::default(), &mut env);
         assert_eq!(exit.steps, 2); // start + step(0)
         assert_eq!(env.slept, Duration::ZERO);
     }
@@ -88,7 +101,7 @@ mod tests {
     #[test]
     fn invalid_input_reprompts() {
         let mut env = ScriptedEnv::new("nope\n1\n", &[]);
-        let exit = countdown_graph().unwrap().run(State::default(), &mut env);
+        let exit = countdown_graph().run(State::default(), &mut env);
         // start(invalid) -> start(valid) -> step(1) -> step(0)
         assert_eq!(exit.steps, 4);
         assert_eq!(exit.state.remaining, 0);
@@ -97,7 +110,7 @@ mod tests {
     #[test]
     fn negative_start_stops_immediately() {
         let mut env = ScriptedEnv::new("-5\n", &[]);
-        let exit = countdown_graph().unwrap().run(State::default(), &mut env);
+        let exit = countdown_graph().run(State::default(), &mut env);
         assert_eq!(exit.steps, 2);
         assert_eq!(exit.state.remaining, -5);
     }
