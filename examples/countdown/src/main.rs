@@ -1,15 +1,7 @@
 //! Countdown program from `specs/countdown.md`.
 //!
-//! ```text
-//!            Invalid
-//!           ┌──────┐
-//!           ▼      │      Continue
-//!        ┌───────┐ │     ┌──────┐
-//!        │ START ├─┘     ▼      │
-//!        └───┬───┘   ┌──────┐   │ Done
-//!            └──────►│ STEP ├───┴──────► (end)
-//!       Valid/Empty  └──────┘
-//! ```
+//! Run with `--diagram` to print the graph as a Mermaid flowchart generated
+//! from the real routing (see [`Graph::describe`]).
 //!
 //! START comes from the `anda-shared` crate (`examples/shared`); STEP is
 //! countdown-only.
@@ -31,7 +23,7 @@ use state::State;
 const TICK: Duration = Duration::from_secs(1);
 
 /// Names of the nodes in the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::NodeId)]
 enum Id {
     Start,
     Step,
@@ -65,6 +57,15 @@ where
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--diagram") {
+        print!(
+            "{}",
+            countdown_graph::<SystemEnv<io::StdinLock<'static>>>()
+                .describe()
+                .to_mermaid()
+        );
+        return;
+    }
     let mut env = SystemEnv::new(io::stdin().lock());
     countdown_graph().run(State::default(), &mut env);
 }
@@ -73,6 +74,25 @@ fn main() {
 mod tests {
     use super::*;
     use anda_shared::env::ScriptedEnv;
+
+    #[test]
+    fn diagram_matches_routing_and_graph_is_valid() {
+        let description = countdown_graph::<ScriptedEnv>().describe();
+        assert_eq!(description.validate(), vec![]);
+        assert_eq!(
+            description.to_mermaid(),
+            "flowchart TD\n\
+             \x20   anda_entry(( )) --> n0\n\
+             \x20   n0[\"Start\"]\n\
+             \x20   n1[\"Step\"]\n\
+             \x20   n0 -->|\"Empty / Valid\"| n1\n\
+             \x20   n0 -->|\"Invalid\"| n0\n\
+             \x20   n0 -->|\"IoError\"| anda_end\n\
+             \x20   n1 -->|\"Continue\"| n1\n\
+             \x20   n1 -->|\"Done\"| anda_end\n\
+             \x20   anda_end([end])\n"
+        );
+    }
 
     #[test]
     fn counts_down_to_zero_and_stops() {

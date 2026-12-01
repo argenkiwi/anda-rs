@@ -1,0 +1,12 @@
+[package]
+name = "anda-derive"
+version = "0.1.0"
+edition = "2024"
+description = "Derive macros for anda: enumerate the variants of outcome and node-name enums."
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = "2"
+quote = "1"

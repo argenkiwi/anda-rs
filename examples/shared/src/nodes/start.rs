@@ -6,7 +6,7 @@ use crate::value::Value;
 /// Starting value used when the user enters nothing.
 pub const DEFAULT_START: i64 = 0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum StartOutcome {
     /// Input was empty; value set to the default.
     Empty,
@@ -102,7 +102,7 @@ mod tests {
 
     #[test]
     fn invalid_input_reprompts_until_valid() {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::NodeId)]
         enum Id {
             Start,
         }

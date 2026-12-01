@@ -35,7 +35,7 @@ const STOP_PROBABILITY: f64 = 0.2;
 const TICK: Duration = Duration::from_secs(1);
 
 /// Names of the nodes in the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::NodeId)]
 enum Id {
     Start,
     Remember,

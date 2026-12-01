@@ -5,6 +5,17 @@ version = 4
 [[package]]
 name = "anda"
 version = "0.1.0"
+dependencies = [
+ "anda-derive",
+]
+
+[[package]]
+name = "anda-derive"
+version = "0.1.0"
+dependencies = [
+ "quote",
+ "syn",
+]
 
 [[package]]
 name = "anda-shared"

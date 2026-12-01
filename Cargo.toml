@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "examples/*"]
+members = [".", "anda-derive", "examples/*"]
 
 [package]
 name = "anda"
@@ -8,3 +8,4 @@ edition = "2024"
 description = "Programs as graphs: atomic nodes connected declaratively by their outcomes."
 
 [dependencies]
+anda-derive = { path = "anda-derive", version = "0.1.0" }

@@ -5,7 +5,7 @@ use anda::Node;
 use crate::ports::{Chance, Clock, Console};
 use crate::value::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum TickOutcome {
     Continue,
     Stop,
