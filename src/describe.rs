@@ -5,6 +5,24 @@ use std::fmt::Write;
 
 use crate::{Next, NodeId};
 
+/// Layout direction of a rendered diagram.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Direction {
+    /// Top to bottom.
+    #[default]
+    TopDown,
+    /// Left to right.
+    LeftRight,
+}
+
+/// Options for [`Description::to_mermaid_with`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MermaidOptions {
+    pub direction: Direction,
+    /// Rendered as Mermaid `title:` frontmatter when set.
+    pub title: Option<String>,
+}
+
 /// One outcome of a node and where it leads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Edge<K> {
@@ -50,12 +68,26 @@ impl<K: NodeId> Description<K> {
     /// Outcomes that lead from one node to the same target share an arrow, and
     /// `end` stands for [`Next::End`].
     pub fn to_mermaid(&self) -> String {
+        self.to_mermaid_with(&MermaidOptions::default())
+    }
+
+    /// Like [`to_mermaid`](Self::to_mermaid), with a layout direction and
+    /// optional title.
+    pub fn to_mermaid_with(&self, options: &MermaidOptions) -> String {
         let id = |k: K| match self.nodes.iter().position(|n| n.id == k) {
             Some(i) => format!("n{i}"),
             None => "unknown".to_string(),
         };
         let label = |text: &str| text.replace('"', "#quot;");
-        let mut out = String::from("flowchart TD\n");
+        let mut out = String::new();
+        if let Some(title) = &options.title {
+            let _ = writeln!(out, "---\ntitle: \"{}\"\n---", label(title));
+        }
+        let direction = match options.direction {
+            Direction::TopDown => "TD",
+            Direction::LeftRight => "LR",
+        };
+        let _ = writeln!(out, "flowchart {direction}");
         let _ = writeln!(out, "    anda_entry(( )) --> {}", id(self.entry));
         for (i, node) in self.nodes.iter().enumerate() {
             let _ = writeln!(out, "    n{i}[\"{}\"]", label(&format!("{:?}", node.id)));

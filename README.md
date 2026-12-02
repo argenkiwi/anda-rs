@@ -80,6 +80,8 @@ assert!(description.validate().is_empty());
 println!("{}", description.to_mermaid());
 ```
 
+For a left-to-right layout or a title, use `to_mermaid_with(&MermaidOptions { direction: Direction::LeftRight, title: Some("Countdown".into()) })`.
+
 `cargo run -p countdown -- --diagram` prints the countdown graph:
 
 ```mermaid

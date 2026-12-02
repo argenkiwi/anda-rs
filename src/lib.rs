@@ -101,7 +101,7 @@ extern crate self as anda;
 mod describe;
 
 pub use anda_derive::{NodeId, Outcome};
-pub use describe::{Description, Edge, NodeInfo, Problem};
+pub use describe::{Description, Direction, Edge, MermaidOptions, NodeInfo, Problem};
 
 use std::collections::HashMap;
 use std::fmt::Debug;
@@ -527,6 +527,18 @@ mod tests {
         assert_eq!(BUILT.load(Ordering::SeqCst), 5);
         g.run(vec![], &mut ());
         assert_eq!(BUILT.load(Ordering::SeqCst), 5);
+    }
+
+    #[test]
+    fn mermaid_options_set_direction_and_title() {
+        fn node(_: Abc) -> Routed<Trace, (), Abc> {
+            Routed::new(Tag("a"), |Done::Done| Next::End)
+        }
+        let out = Graph::new(Abc::A, node).describe().to_mermaid_with(&MermaidOptions {
+            direction: Direction::LeftRight,
+            title: Some("My \"graph\"".into()),
+        });
+        assert!(out.starts_with("---\ntitle: \"My #quot;graph#quot;\"\n---\nflowchart LR\n"));
     }
 
     #[test]
