@@ -3,7 +3,7 @@ use anda_shared::ports::Console;
 
 use crate::state::State;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum StopOutcome {
     Done,
 }

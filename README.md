@@ -32,11 +32,11 @@ anda = { git = "https://github.com/argenkiwi/anda.git" }
 ```
 
 ```rust
-use anda::{Graph, Next, Node, Routed};
+use anda::{Graph, Next, Node, NodeId, Outcome, Routed};
 
 struct Inc;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Outcome)]
 enum IncOutcome { Again, Done }
 
 impl Node<u32> for Inc {
@@ -48,7 +48,7 @@ impl Node<u32> for Inc {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, NodeId)]
 enum Id { Inc }
 
 fn node(id: Id) -> Routed<u32, (), Id> {
@@ -69,6 +69,33 @@ assert_eq!(exit.outcome, "Done");
 
 > [!IMPORTANT]
 > Forgetting to route an outcome is a compile error, not a runtime surprise. Write routers as `match` expressions (not `_ =>` catch-alls) to keep that guarantee.
+
+## Diagrams and validation
+
+`Graph::describe()` returns the nodes and the edge each outcome takes. Render it with `to_mermaid()` and check it with `validate()`, which reports unreachable nodes and nodes with no path to `Next::End`. Both the node-name enum and every outcome enum need their derives (`#[derive(NodeId)]`, `#[derive(Outcome)]`).
+
+```rust
+let description = graph.describe();
+assert!(description.validate().is_empty());
+println!("{}", description.to_mermaid());
+```
+
+For a left-to-right layout or a title, use `to_mermaid_with(&MermaidOptions { direction: Direction::LeftRight, title: Some("Countdown".into()) })`.
+
+`cargo run -p countdown -- --diagram` prints the countdown graph:
+
+```mermaid
+flowchart TD
+    anda_entry(( )) --> n0
+    n0["Start"]
+    n1["Step"]
+    n0 -->|"Empty / Valid"| n1
+    n0 -->|"Invalid"| n0
+    n0 -->|"IoError"| anda_end
+    n1 -->|"Continue"| n1
+    n1 -->|"Done"| anda_end
+    anda_end([end])
+```
 
 ## Reuse and side effects
 
@@ -142,5 +169,5 @@ cargo test --workspace   # library, doc tests (including the compile_fail check)
 ## Design notes
 
 - Nodes are instantiated lazily on first visit and kept for the lifetime of the `Graph`, so they are shared across runs of the same graph.
-- Routers are opaque closures, so a graph can't currently be introspected to generate diagrams or validate it at runtime.
-- `Node::Outcome` must be `Copy + Debug`. Its `Debug` form is recorded in `Exit::outcome` only when the program ends.
+- Routers are opaque closures, so `Graph::describe` evaluates each one once per outcome (using `Outcome::ALL`, from `#[derive(Outcome)]`) to recover the edges. Routers must therefore be pure. Describing builds every node, unlike a run.
+- `Node::Outcome` must implement `Outcome` (derive it; it requires `Copy + Debug`). Its `Debug` form is recorded in `Exit::outcome` only when the program ends.

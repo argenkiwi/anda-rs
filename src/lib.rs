@@ -26,6 +26,17 @@
 //! kept for the lifetime of the [`Graph`] (so it is shared across runs of the
 //! same graph). Nodes that are never reached are never constructed.
 //!
+//! ## Introspection
+//!
+//! [`Graph::describe`] returns a [`Description`]: every node with the edge
+//! each of its outcomes takes. It needs the variants of the node-name enum and
+//! of every outcome enum, which `#[derive(NodeId)]` and `#[derive(Outcome)]`
+//! provide. [`Description::to_mermaid`] renders a diagram and
+//! [`Description::validate`] reports unreachable nodes and nodes that can't
+//! reach [`Next::End`]. Routers are called once per outcome, so they must be
+//! pure. Describing constructs every node (without running it), unlike a run,
+//! which only builds the nodes it reaches.
+//!
 //! ## Reuse and side effects
 //!
 //! - To reuse a node across graphs with different state, make it generic over
@@ -39,10 +50,10 @@
 //!   in a scripted environment.
 //!
 //! ```
-//! use anda::{Graph, Next, Node, Routed};
+//! use anda::{Graph, Next, Node, Outcome, NodeId, Routed};
 //!
 //! struct Inc;
-//! #[derive(Clone, Copy, Debug)]
+//! #[derive(Clone, Copy, Debug, Outcome)]
 //! enum IncOutcome { Again, Done }
 //!
 //! impl Node<u32> for Inc {
@@ -53,7 +64,7 @@
 //!     }
 //! }
 //!
-//! #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+//! #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, NodeId)]
 //! enum Id { Inc }
 //!
 //! fn node(id: Id) -> Routed<u32, (), Id> {
@@ -73,11 +84,11 @@
 //! Forgetting to route an outcome is a compile error:
 //!
 //! ```compile_fail
-//! # use anda::{Next, Node, Routed};
+//! # use anda::{Next, Node, Outcome, NodeId, Routed};
 //! # struct N;
-//! # #[derive(Clone, Copy, Debug)] enum O { A, B }
+//! # #[derive(Clone, Copy, Debug, Outcome)] enum O { A, B }
 //! # impl Node<()> for N { type Outcome = O; fn run(&mut self, s: (), _: &mut ()) -> ((), O) { (s, O::A) } }
-//! # #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] enum Id { N }
+//! # #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, NodeId)] enum Id { N }
 //! fn node(id: Id) -> Routed<(), (), Id> {
 //!     match id {
 //!         Id::N => Routed::new(N, |o| match o { O::A => Next::End }), // O::B is missing
@@ -85,10 +96,30 @@
 //! }
 //! ```
 
+extern crate self as anda;
+
+mod describe;
+
+pub use anda_derive::{NodeId, Outcome};
+pub use describe::{Description, Direction, Edge, MermaidOptions, NodeInfo, Problem};
+
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::marker::PhantomData;
+
+/// An enum of node outcomes. Derive it with `#[derive(Outcome)]`.
+pub trait Outcome: Copy + Debug + 'static {
+    /// Every variant, so a router can be evaluated once per outcome.
+    const ALL: &'static [Self];
+}
+
+/// An enum of node names, the key of a graph. Derive it with
+/// `#[derive(NodeId)]`.
+pub trait NodeId: Copy + Eq + Hash + Debug + 'static {
+    /// Every variant.
+    const ALL: &'static [Self];
+}
 
 /// An atomic unit of domain logic.
 ///
@@ -100,7 +131,7 @@ use std::marker::PhantomData;
 /// the [crate docs](crate#reuse-and-side-effects).
 pub trait Node<S, E = ()> {
     /// The outcomes this node can produce, usually a field-less enum.
-    type Outcome: Copy + Debug + 'static;
+    type Outcome: Outcome;
 
     fn run(&mut self, input: S, env: &mut E) -> (S, Self::Outcome);
 }
@@ -124,6 +155,7 @@ enum Flow<K> {
 /// Type-erased node together with its router.
 trait Step<S, E, K> {
     fn step(&mut self, input: S, env: &mut E) -> (S, Flow<K>);
+    fn edges(&self) -> Vec<Edge<K>>;
 }
 
 struct Bound<S, E, K, N, R> {
@@ -145,6 +177,16 @@ where
             Next::End => Flow::End(format!("{outcome:?}")),
         };
         (output, flow)
+    }
+
+    fn edges(&self) -> Vec<Edge<K>> {
+        N::Outcome::ALL
+            .iter()
+            .map(|&o| Edge {
+                outcome: format!("{o:?}"),
+                to: (self.router)(o),
+            })
+            .collect()
     }
 }
 
@@ -231,6 +273,25 @@ impl<S, E, K: Copy + Eq + Hash> Graph<S, E, K> {
     }
 }
 
+impl<S: 'static, E: 'static, K: NodeId> Graph<S, E, K> {
+    /// Describes the graph's structure: every node and where each outcome
+    /// leads. Builds every node with the factory (on throwaway instances,
+    /// leaving the nodes cached for [`run`](Graph::run) untouched) but runs
+    /// none. Calls each router once per outcome, so routers must be pure.
+    pub fn describe(&self) -> Description<K> {
+        Description {
+            entry: self.entry,
+            nodes: K::ALL
+                .iter()
+                .map(|&id| NodeInfo {
+                    id,
+                    edges: (self.factory)(id).0.edges(),
+                })
+                .collect(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,7 +299,7 @@ mod tests {
 
     type Trace = Vec<&'static str>;
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Outcome)]
     enum Done {
         Done,
     }
@@ -253,7 +314,7 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Outcome)]
     enum Parity {
         Even,
         Odd,
@@ -272,7 +333,7 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Outcome)]
     enum Loop {
         Again,
         Finished,
@@ -304,7 +365,7 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, NodeId)]
     enum Abc {
         A,
         B,
@@ -328,7 +389,7 @@ mod tests {
         assert_eq!(exit.steps, 3);
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, NodeId)]
     enum Solo {
         Count,
     }
@@ -347,7 +408,7 @@ mod tests {
         assert_eq!(exit.outcome, "Finished");
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, NodeId)]
     enum Branch {
         Check,
         Even,
@@ -388,7 +449,7 @@ mod tests {
 
     #[test]
     fn environment_is_shared_across_nodes() {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, NodeId)]
         enum Ab {
             A,
             B,
@@ -418,5 +479,124 @@ mod tests {
         // Second run reuses both nodes.
         g.run(vec![], &mut ());
         assert_eq!(BUILT.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn describe_lists_edges_per_outcome() {
+        let d = Graph::new(Branch::Check, branching).describe();
+        assert_eq!(d.entry, Branch::Check);
+        let edge = |outcome: &str, to| Edge {
+            outcome: outcome.to_string(),
+            to,
+        };
+        assert_eq!(
+            d.nodes,
+            vec![
+                NodeInfo {
+                    id: Branch::Check,
+                    edges: vec![
+                        edge("Even", Next::To(Branch::Even)),
+                        edge("Odd", Next::To(Branch::Odd))
+                    ]
+                },
+                NodeInfo {
+                    id: Branch::Even,
+                    edges: vec![edge("Done", Next::End)]
+                },
+                NodeInfo {
+                    id: Branch::Odd,
+                    edges: vec![edge("Done", Next::End)]
+                },
+            ]
+        );
+        assert_eq!(d.validate(), vec![]);
+    }
+
+    #[test]
+    fn describe_does_not_disturb_lazy_run_cache() {
+        static BUILT: AtomicUsize = AtomicUsize::new(0);
+        fn node(id: Branch) -> Routed<Trace, (), Branch> {
+            BUILT.fetch_add(1, Ordering::SeqCst);
+            branching(id)
+        }
+        let mut g = Graph::new(Branch::Check, node);
+        g.describe();
+        assert_eq!(BUILT.load(Ordering::SeqCst), 3);
+        // The run still builds (and caches) only the nodes it reaches.
+        g.run(vec![], &mut ());
+        assert_eq!(BUILT.load(Ordering::SeqCst), 5);
+        g.run(vec![], &mut ());
+        assert_eq!(BUILT.load(Ordering::SeqCst), 5);
+    }
+
+    #[test]
+    fn mermaid_options_set_direction_and_title() {
+        fn node(_: Abc) -> Routed<Trace, (), Abc> {
+            Routed::new(Tag("a"), |Done::Done| Next::End)
+        }
+        let out = Graph::new(Abc::A, node).describe().to_mermaid_with(&MermaidOptions {
+            direction: Direction::LeftRight,
+            title: Some("My \"graph\"".into()),
+        });
+        assert!(out.starts_with("---\ntitle: \"My #quot;graph#quot;\"\n---\nflowchart LR\n"));
+    }
+
+    #[test]
+    fn mermaid_merges_parallel_edges_and_marks_end() {
+        fn node(id: Branch) -> Routed<Trace, (), Branch> {
+            match id {
+                Branch::Check => Routed::new(CheckParity, |_| Next::To(Branch::Even)),
+                Branch::Even => Routed::new(Tag("even"), |Done::Done| Next::End),
+                Branch::Odd => Routed::new(Tag("odd"), |Done::Done| Next::End),
+            }
+        }
+        assert_eq!(
+            Graph::new(Branch::Check, node).describe().to_mermaid(),
+            "flowchart TD\n\
+             \x20   anda_entry(( )) --> n0\n\
+             \x20   n0[\"Check\"]\n\
+             \x20   n1[\"Even\"]\n\
+             \x20   n2[\"Odd\"]\n\
+             \x20   n0 -->|\"Even / Odd\"| n1\n\
+             \x20   n1 -->|\"Done\"| anda_end\n\
+             \x20   n2 -->|\"Done\"| anda_end\n\
+             \x20   anda_end([end])\n"
+        );
+    }
+
+    #[test]
+    fn validate_reports_unreachable_nodes() {
+        // Odd is never targeted.
+        fn node(id: Branch) -> Routed<Trace, (), Branch> {
+            match id {
+                Branch::Check => Routed::new(CheckParity, |_| Next::To(Branch::Even)),
+                Branch::Even => Routed::new(Tag("even"), |Done::Done| Next::End),
+                Branch::Odd => Routed::new(Tag("odd"), |Done::Done| Next::End),
+            }
+        }
+        assert_eq!(
+            Graph::new(Branch::Check, node).describe().validate(),
+            vec![Problem::Unreachable(Branch::Odd)]
+        );
+    }
+
+    #[test]
+    fn validate_reports_nodes_without_a_path_to_end() {
+        // A <-> B forever; C ends but nothing reaches it.
+        fn node(id: Abc) -> Routed<Trace, (), Abc> {
+            match id {
+                Abc::A => Routed::new(Tag("a"), |Done::Done| Next::To(Abc::B)),
+                Abc::B => Routed::new(Tag("b"), |Done::Done| Next::To(Abc::A)),
+                Abc::C => Routed::new(Tag("c"), |Done::Done| Next::End),
+            }
+        }
+        assert_eq!(
+            Graph::new(Abc::A, node).describe().validate(),
+            vec![
+                Problem::Unreachable(Abc::C),
+                Problem::NoPathToEnd(Abc::A),
+                Problem::NoPathToEnd(Abc::B),
+            ]
+        );
     }
 }

@@ -4,7 +4,7 @@ use anda::Node;
 use anda_shared::ports::{Clock, Console};
 use anda_shared::value::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum StepOutcome {
     /// Counted down by one; more to go.
     Continue,
