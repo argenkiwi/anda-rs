@@ -111,6 +111,33 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_run_resumes_on_a_new_graph() {
+        use anda::Resumed;
+        use std::ops::ControlFlow;
+        let go = |_: &_, _: &mut _| ControlFlow::Continue(());
+
+        let mut env = ScriptedEnv::new("3\n", &[]);
+        let mut g = countdown_graph();
+        // start + step(3), then the worker is evicted.
+        let Resumed::Paused(saved) = g.resume(g.cursor(State::default()), &mut env, Some(2), go)
+        else {
+            panic!("expected a pause");
+        };
+        assert_eq!(
+            (saved.node, saved.state.remaining, saved.steps),
+            (Id::Step, 2, 2)
+        );
+
+        let Resumed::Done(exit) = countdown_graph().resume(saved, &mut env, None, go) else {
+            panic!("expected Done");
+        };
+        let mut fresh = ScriptedEnv::new("3\n", &[]);
+        assert_eq!(exit, countdown_graph().run(State::default(), &mut fresh));
+        assert_eq!(env.lines(), fresh.lines());
+        assert_eq!(env.slept, fresh.slept);
+    }
+
+    #[test]
     fn empty_input_starts_and_finishes_at_zero() {
         let mut env = ScriptedEnv::new("\n", &[]);
         let exit = countdown_graph().run(State::default(), &mut env);

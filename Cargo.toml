@@ -7,5 +7,13 @@ version = "0.1.0"
 edition = "2024"
 description = "Programs as graphs: atomic nodes connected declaratively by their outcomes."
 
+[features]
+# Derive Serialize/Deserialize for Cursor and Exit, to store checkpoints.
+serde = ["dep:serde"]
+
 [dependencies]
 anda-derive = { path = "anda-derive", version = "0.1.0" }
+serde = { version = "1", features = ["derive"], optional = true }
+
+[dev-dependencies]
+serde_json = "1"

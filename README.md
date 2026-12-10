@@ -9,7 +9,8 @@ anda is a small, dependency-free Rust library for building programs as state mac
 - **Exhaustive by construction**: every node is defined, every outcome is routed and every target exists, enforced by plain `match` expressions.
 - **Reusable nodes**: write a node once, use it in graphs with different state.
 - **Testable side effects**: I/O, clocks and randomness go through an environment you can swap for a scripted one.
-- **Zero dependencies**: the whole library is a single file.
+- **Resumable**: checkpoint a run between nodes and carry on later, even in another process.
+- **Zero dependencies by default**: the core library has none; the optional `serde` feature adds one.
 
 ## Concepts
 
@@ -21,6 +22,7 @@ anda is a small, dependency-free Rust library for building programs as state mac
 | **Graph** | Keyed by an enum of node names. A factory function `fn(K) -> Routed<S, E, K>` builds each node, on first use. |
 | **State `S`** | Shared by all nodes in a graph. Each node receives it and returns it. |
 | **Environment `E`** | Passed as `&mut E` to every node for side effects. Use `()` for pure graphs. |
+| **Cursor** | A checkpoint between nodes: the next node, its input state and the steps run so far. |
 
 ## Quick start
 
@@ -97,6 +99,56 @@ flowchart TD
     anda_end([end])
 ```
 
+## Stepping and resuming
+
+`Graph::run` goes from the entry to `Next::End` in one go. To survive interruptions (an evicted worker, a CPU budget, a deploy), drive the graph a node at a time with a `Cursor`:
+
+- `graph.cursor(input)` creates a cursor at the entry node.
+- `graph.step(cursor, &mut env)` runs one node and returns `StepResult::Next { cursor, last_node, outcome }` or `StepResult::Done(exit)`.
+- `graph.resume(cursor, &mut env, max_steps, on_step)` steps until the program ends (`Resumed::Done(exit)`) or pauses cleanly (`Resumed::Paused(cursor)`).
+
+`resume` pauses before the next node when:
+
+| Trigger | Pauses when |
+| --- | --- |
+| `max_steps: Option<usize>` | this call has run that many nodes (`None` means no limit; `Some(0)` runs nothing) |
+| `on_step` returns `ControlFlow::Break(())` | it runs after every node with the result and `&mut env`, so use it to save the cursor, or to honour a pause flag a node set in `env` or another thread set in an `AtomicBool` |
+
+If the node that just ran ended the program, `resume` returns `Done` whatever `on_step` returns.
+
+```rust
+use std::ops::ControlFlow;
+use anda::{Resumed, StepResult};
+
+let mut graph = countdown_graph();
+let start = load_checkpoint().unwrap_or_else(|| graph.cursor(State::default()));
+
+match graph.resume(start, &mut env, Some(100), |r, _env| {
+    match r {
+        StepResult::Next { cursor, .. } => save_checkpoint(cursor),
+        StepResult::Done(_) => clear_checkpoint(),
+    }
+    ControlFlow::Continue(())
+}) {
+    Resumed::Done(exit) => println!("finished: {}", exit.outcome),
+    Resumed::Paused(_) => schedule_continuation(), // picks up from the saved cursor
+}
+```
+
+A fresh `Graph` can resume any cursor: nodes are rebuilt lazily by the factory. To save it on an error path, or from an async host such as a worker whose storage is `async`, write your own loop around `step` and save each `cursor` between steps.
+
+Enable the `serde` feature to serialise `Cursor` and `Exit` (and derive `Serialize`/`Deserialize` on your state and node-name enum). A stored cursor that names an unknown node fails to deserialise, so it never reaches the graph.
+
+```toml
+anda = { git = "https://github.com/argenkiwi/anda.git", features = ["serde"] }
+```
+
+> [!IMPORTANT]
+> Checkpoints happen only between completed nodes, so a crash mid-node replays that node from its saved cursor: each node runs **at least** once, not exactly once. Nodes a run may replay should have idempotent side effects.
+
+> [!WARNING]
+> Only the state `S` and the position are checkpointed. Fields a node changes on `&mut self` are lost when a new `Graph` resumes the cursor, so keep anything that must survive in `S`. After a node panics, resume from the last saved cursor on a new `Graph`.
+
 ## Reuse and side effects
 
 **Reuse nodes across graphs** by making them generic over a trait that describes only the state they need, rather than a concrete state type:
@@ -163,11 +215,12 @@ A node starts graph-local and moves to `examples/shared` only once a second grap
 Requires a recent Rust toolchain with edition 2024 support.
 
 ```sh
-cargo test --workspace   # library, doc tests (including the compile_fail check) and examples
+cargo test --workspace               # library, doc tests (including the compile_fail check) and examples
+cargo test -p anda --features serde  # also the Cursor/Exit serialisation round trip
 ```
 
 ## Design notes
 
 - Nodes are instantiated lazily on first visit and kept for the lifetime of the `Graph`, so they are shared across runs of the same graph.
 - Routers are opaque closures, so `Graph::describe` evaluates each one once per outcome (using `Outcome::ALL`, from `#[derive(Outcome)]`) to recover the edges. Routers must therefore be pure. Describing builds every node, unlike a run.
-- `Node::Outcome` must implement `Outcome` (derive it; it requires `Copy + Debug`). Its `Debug` form is recorded in `Exit::outcome` only when the program ends.
+- `Node::Outcome` must implement `Outcome` (derive it; it requires `Copy + Debug`). `Graph::run` records its `Debug` form in `Exit::outcome` only when the program ends; `Graph::step` records it on every step (`StepResult::Next::outcome`).
