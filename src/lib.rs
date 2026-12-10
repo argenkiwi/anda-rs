@@ -89,6 +89,75 @@
 //! assert_eq!((exit.state, exit.steps), (3, 3));
 //! ```
 //!
+//! ## Async
+//!
+//! The `async` feature (no extra dependencies) adds async counterparts for
+//! hosts whose I/O is async, such as workers-rs: [`AsyncNode`] (with
+//! `async fn run`), [`AsyncRouted`] and [`AsyncGraph`], which has the same
+//! `cursor`, `step`, `run`, `resume` and `describe` and reuses [`Cursor`],
+//! [`StepResult`], [`Resumed`] and [`Exit`]. Sync nodes join an async graph
+//! through [`AsyncRouted::sync`].
+//!
+//! [`AsyncGraph::resume`] awaits an `on_step` that can fail, e.g. a storage
+//! write: on `Err` it stops and returns [`Interrupted`], holding the step that
+//! ran but wasn't saved and the error.
+//!
+//! - Each node still runs *at least* once. Dropping a `resume` future
+//!   mid-node is the same as a crash there: resume from the last saved cursor
+//!   and the node runs again.
+//! - The futures are not `Send`. On tokio, run graphs on a current-thread
+//!   runtime or inside a `LocalSet`.
+//!
+//! ```
+//! # #[cfg(feature = "async")] {
+//! use anda::{AsyncGraph, AsyncNode, AsyncRouted, Next, NodeId, Outcome, Resumed, StepResult};
+//! use std::ops::ControlFlow;
+//!
+//! struct Inc;
+//! #[derive(Clone, Copy, Debug, Outcome)]
+//! enum IncOutcome { Again, Done }
+//!
+//! impl AsyncNode<u32> for Inc {
+//!     type Outcome = IncOutcome;
+//!     async fn run(&mut self, n: u32, _env: &mut ()) -> (u32, IncOutcome) {
+//!         let n = n + 1; // e.g. after awaiting a fetch
+//!         (n, if n < 3 { IncOutcome::Again } else { IncOutcome::Done })
+//!     }
+//! }
+//!
+//! #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, NodeId)]
+//! enum Id { Inc }
+//!
+//! fn node(_: Id) -> AsyncRouted<u32, (), Id> {
+//!     AsyncRouted::new(Inc, |o| match o {
+//!         IncOutcome::Again => Next::To(Id::Inc),
+//!         IncOutcome::Done => Next::End,
+//!     })
+//! }
+//!
+//! # fn block_on<F: Future>(f: F) -> F::Output {
+//! #     let mut f = std::pin::pin!(f);
+//! #     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+//! #     loop { if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) { return v; } }
+//! # }
+//! # block_on(async {
+//! let mut saved = Vec::new(); // stands in for async storage
+//! let mut graph = AsyncGraph::new(Id::Inc, node);
+//! let start = graph.cursor(0);
+//! let res = graph
+//!     .resume(start, &mut (), None, async |r: &StepResult<u32, Id>, _: &mut ()| {
+//!         if let StepResult::Next { cursor, .. } = r {
+//!             saved.push(cursor.clone()); // e.g. storage.put(..).await?
+//!         }
+//!         Ok::<_, std::io::Error>(ControlFlow::Continue(()))
+//!     })
+//!     .await;
+//! let Ok(Resumed::Done(exit)) = res else { unreachable!() };
+//! assert_eq!((exit.state, saved.len()), (3, 2));
+//! # });
+//! # }
+//! ```
+//!
 //! ## Reuse and side effects
 //!
 //! - To reuse a node across graphs with different state, make it generic over
@@ -148,11 +217,18 @@
 //! }
 //! ```
 
+// The "Async" section links to items that only exist with the feature.
+#![cfg_attr(not(feature = "async"), allow(rustdoc::broken_intra_doc_links))]
+
 extern crate self as anda;
 
+#[cfg(feature = "async")]
+mod async_graph;
 mod describe;
 
 pub use anda_derive::{NodeId, Outcome};
+#[cfg(feature = "async")]
+pub use async_graph::{AsyncGraph, AsyncNode, AsyncRouted, Interrupted};
 pub use describe::{Description, Direction, Edge, MermaidOptions, NodeInfo, Problem};
 
 use std::collections::HashMap;
@@ -206,6 +282,48 @@ enum Flow<K> {
     End(String),
 }
 
+/// Routes `outcome` with `router`. Only formats the outcome when the program
+/// ends or `name_outcome` asks for it.
+fn route<K, O: Outcome>(router: &impl Fn(O) -> Next<K>, outcome: O, name_outcome: bool) -> Flow<K> {
+    match router(outcome) {
+        Next::To(next) => Flow::To(next, name_outcome.then(|| format!("{outcome:?}"))),
+        Next::End => Flow::End(format!("{outcome:?}")),
+    }
+}
+
+/// Every outcome of `O` with the edge `router` sends it along.
+fn edges_of<K, O: Outcome>(router: &impl Fn(O) -> Next<K>) -> Vec<Edge<K>> {
+    O::ALL
+        .iter()
+        .map(|&o| Edge {
+            outcome: format!("{o:?}"),
+            to: router(o),
+        })
+        .collect()
+}
+
+/// The [`StepResult`] of running `node` (the `steps`-th execution, counting
+/// it) with `output` and `flow`. `flow` must name its outcome.
+fn step_result<S, K>(node: K, steps: usize, output: S, flow: Flow<K>) -> StepResult<S, K> {
+    match flow {
+        Flow::To(next, outcome) => StepResult::Next {
+            cursor: Cursor {
+                node: next,
+                state: output,
+                steps,
+            },
+            last_node: node,
+            outcome: outcome.expect("outcome is named when requested"),
+        },
+        Flow::End(outcome) => StepResult::Done(Exit {
+            state: output,
+            last_node: node,
+            outcome,
+            steps,
+        }),
+    }
+}
+
 /// Type-erased node together with its router.
 trait Step<S, E, K> {
     /// Runs the node and routes its outcome. `name_outcome` asks for the
@@ -227,22 +345,11 @@ where
 {
     fn step(&mut self, input: S, env: &mut E, name_outcome: bool) -> (S, Flow<K>) {
         let (output, outcome) = self.node.run(input, env);
-        let flow = match (self.router)(outcome) {
-            // Only format the outcome when the program ends or it was asked for.
-            Next::To(next) => Flow::To(next, name_outcome.then(|| format!("{outcome:?}"))),
-            Next::End => Flow::End(format!("{outcome:?}")),
-        };
-        (output, flow)
+        (output, route(&self.router, outcome, name_outcome))
     }
 
     fn edges(&self) -> Vec<Edge<K>> {
-        N::Outcome::ALL
-            .iter()
-            .map(|&o| Edge {
-                outcome: format!("{o:?}"),
-                to: (self.router)(o),
-            })
-            .collect()
+        edges_of(&self.router)
     }
 }
 
@@ -381,24 +488,7 @@ impl<S, E, K: Copy + Eq + Hash> Graph<S, E, K> {
     pub fn step(&mut self, cursor: Cursor<S, K>, env: &mut E) -> StepResult<S, K> {
         let Cursor { node, state, steps } = cursor;
         let (output, flow) = self.advance(node, state, env, true);
-        let steps = steps + 1;
-        match flow {
-            Flow::To(next, outcome) => StepResult::Next {
-                cursor: Cursor {
-                    node: next,
-                    state: output,
-                    steps,
-                },
-                last_node: node,
-                outcome: outcome.expect("outcome is named when requested"),
-            },
-            Flow::End(outcome) => StepResult::Done(Exit {
-                state: output,
-                last_node: node,
-                outcome,
-                steps,
-            }),
-        }
+        step_result(node, steps + 1, output, flow)
     }
 
     /// Steps from `start` until the program ends or pauses.
@@ -711,10 +801,12 @@ mod tests {
         fn node(_: Abc) -> Routed<Trace, (), Abc> {
             Routed::new(Tag("a"), |Done::Done| Next::End)
         }
-        let out = Graph::new(Abc::A, node).describe().to_mermaid_with(&MermaidOptions {
-            direction: Direction::LeftRight,
-            title: Some("My \"graph\"".into()),
-        });
+        let out = Graph::new(Abc::A, node)
+            .describe()
+            .to_mermaid_with(&MermaidOptions {
+                direction: Direction::LeftRight,
+                title: Some("My \"graph\"".into()),
+            });
         assert!(out.starts_with("---\ntitle: \"My #quot;graph#quot;\"\n---\nflowchart LR\n"));
     }
 
