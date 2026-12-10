@@ -135,7 +135,7 @@ match graph.resume(start, &mut env, Some(100), |r, _env| {
 }
 ```
 
-A fresh `Graph` can resume any cursor: nodes are rebuilt lazily by the factory. To save it on an error path, or from an async host such as a worker whose storage is `async`, write your own loop around `step` and save each `cursor` between steps.
+A fresh `Graph` can resume any cursor: nodes are rebuilt lazily by the factory. `on_step` can't fail or await; for a checkpoint write that can, such as async storage in a worker, use [`AsyncGraph::resume`](#async).
 
 Enable the `serde` feature to serialise `Cursor` and `Exit` (and derive `Serialize`/`Deserialize` on your state and node-name enum). A stored cursor that names an unknown node fails to deserialise, so it never reaches the graph.
 
@@ -149,6 +149,40 @@ anda = { git = "https://github.com/argenkiwi/anda.git", features = ["serde"] }
 > [!WARNING]
 > Only the state `S` and the position are checkpointed. Fields a node changes on `&mut self` are lost when a new `Graph` resumes the cursor, so keep anything that must survive in `S`. After a node panics, resume from the last saved cursor on a new `Graph`.
 
+## Async
+
+For hosts whose I/O is async (workers-rs, tokio), enable the `async` feature. It adds no dependencies.
+
+```toml
+anda = { git = "https://github.com/argenkiwi/anda.git", features = ["async"] }
+```
+
+| Sync | Async |
+| --- | --- |
+| `Node` (`fn run`) | `AsyncNode` (`async fn run`) |
+| `Routed::new(node, router)` | `AsyncRouted::new(async_node, router)`, or `AsyncRouted::sync(node, router)` to reuse a sync node |
+| `Graph` | `AsyncGraph`: same `cursor`, `describe`, and `async` `step`, `run`, `resume` |
+
+`Cursor`, `StepResult`, `Resumed` and `Exit` are shared. `AsyncGraph::resume` awaits its `on_step`, which returns `Result<ControlFlow<()>, X>`. If it returns `Err`, `resume` stops with `Interrupted { result, error }`: the step that ran but wasn't saved, plus the error, so no in-memory progress is lost.
+
+```rust
+async fn save(r: &StepResult<State, Id>, env: &mut Env) -> io::Result<ControlFlow<()>> {
+    env.storage.put("checkpoint", r).await?;
+    Ok(ControlFlow::Continue(()))
+}
+
+match graph.resume(start, &mut env, None, save).await {
+    Ok(Resumed::Done(exit)) => println!("finished: {}", exit.outcome),
+    Ok(Resumed::Paused(_)) => schedule_continuation(),
+    Err(Interrupted { result, error }) => retry_save_later(result, error),
+}
+```
+
+> [!IMPORTANT]
+> The futures are not `Send`: a run holds `&mut env` across awaits, and the target hosts are single-threaded. On tokio, run graphs on a current-thread runtime (`#[tokio::main(flavor = "current_thread")]`) or inside a `LocalSet`, not with `tokio::spawn`.
+
+Cancellation is just dropping the future. Dropping a `resume` future mid-node (a timeout, a cancelled request) is the same as a crash there: resume from the last saved cursor and that node runs again. As with the sync graph, each node runs at least once.
+
 ## Reuse and side effects
 
 **Reuse nodes across graphs** by making them generic over a trait that describes only the state they need, rather than a concrete state type:
@@ -161,13 +195,14 @@ impl<S: HasCount> Node<S> for Inc { /* ... */ }
 
 ## Examples
 
-The workspace includes three runnable programs built from shared building blocks. Their behaviour is described in [`specs/`](specs/).
+The workspace includes four runnable programs built from shared building blocks. Their behaviour is described in [`specs/`](specs/).
 
 | Example | Shows | Run |
 | --- | --- | --- |
 | [`counter`](examples/counter) | Stages, transitions and a randomised loop | `cargo run -p counter` |
 | [`doubler`](examples/doubler) | Reusing nodes in a graph with different state | `cargo run -p doubler` |
 | [`countdown`](examples/countdown) | A deterministic end condition | `cargo run -p countdown` |
+| [`async-countdown`](examples/async-countdown) | The countdown on tokio, with an async node, a sync node joined through the adapter, and a file checkpoint after every node (Ctrl-C, then run it again to resume) | `cargo run -p async-countdown` |
 
 The countdown graph, from `examples/countdown/src/main.rs`:
 
@@ -217,6 +252,7 @@ Requires a recent Rust toolchain with edition 2024 support.
 ```sh
 cargo test --workspace               # library, doc tests (including the compile_fail check) and examples
 cargo test -p anda --features serde  # also the Cursor/Exit serialisation round trip
+cargo test -p anda --all-features    # also the async graph
 ```
 
 ## Design notes

@@ -10,6 +10,9 @@ description = "Programs as graphs: atomic nodes connected declaratively by their
 [features]
 # Derive Serialize/Deserialize for Cursor and Exit, to store checkpoints.
 serde = ["dep:serde"]
+# AsyncNode, AsyncRouted and AsyncGraph: nodes that await, and a fallible
+# async on_step for checkpoints. Adds no dependencies.
+async = []
 
 [dependencies]
 anda-derive = { path = "anda-derive", version = "0.1.0" }
