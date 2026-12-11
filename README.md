@@ -195,7 +195,7 @@ impl<S: HasCount> Node<S> for Inc { /* ... */ }
 
 ## Examples
 
-The workspace includes four runnable programs built from shared building blocks. Their behaviour is described in [`specs/`](specs/).
+The workspace includes four runnable programs built from shared building blocks. Each one's behaviour is described in its `SPECS.md` (for example [`examples/counter/SPECS.md`](examples/counter/SPECS.md)).
 
 | Example | Shows | Run |
 | --- | --- | --- |
@@ -204,7 +204,7 @@ The workspace includes four runnable programs built from shared building blocks.
 | [`countdown`](examples/countdown) | A deterministic end condition | `cargo run -p countdown` |
 | [`async-countdown`](examples/async-countdown) | The countdown on tokio, with an async node, a sync node joined through the adapter, and a file checkpoint after every node (Ctrl-C, then run it again to resume) | `cargo run -p async-countdown` |
 
-The countdown graph, from `examples/countdown/src/main.rs`:
+The countdown graph, from `examples/countdown/src/graph.rs`:
 
 ```rust
 fn node<E: Console + Clock + 'static>(id: Id) -> Routed<State, E, Id> {
@@ -239,8 +239,8 @@ fn node<E: Console + Clock + 'static>(id: Id) -> Routed<State, E, Id> {
 src/lib.rs            the library
 examples/shared/      anda-shared: ports/ (effect traits), env/ (system and scripted
                       environments), nodes/ (reusable nodes)
-examples/<graph>/     one crate per graph: main.rs, state.rs, nodes/ (graph-local nodes)
-specs/                plain-language specifications for each example
+examples/<graph>/     one crate per graph: graph.rs (nodes and routing), main.rs (entry point),
+                      SPECS.md (plain-language spec), state.rs, nodes/ (graph-local nodes)
 ```
 
 A node starts graph-local and moves to `examples/shared` only once a second graph needs it.
