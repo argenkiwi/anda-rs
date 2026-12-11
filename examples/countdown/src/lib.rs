@@ -1,0 +1,9 @@
+//! The countdown program from `SPECS.md`, as a library: the graph
+//! lives in [`graph`], the entry point in `main.rs`.
+
+mod graph;
+mod nodes;
+mod state;
+
+pub use graph::{Id, TICK, countdown_graph};
+pub use state::State;
