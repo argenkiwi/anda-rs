@@ -1,0 +1,24 @@
+name: Semver label
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, labeled, unlabeled, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require exactly one semver label
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          count=$(echo "$LABELS" | tr ',' '\n' | grep -cE '^semver:(patch|minor|major|none)$' || true)
+          if [ "$count" -ne 1 ]; then
+            echo "::error::Add exactly one label: semver:patch, semver:minor, semver:major or semver:none (found $count)."
+            exit 1
+          fi
+          echo "OK: $LABELS"

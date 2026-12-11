@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read semver label
+        id: level
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          level=$(echo "$LABELS" | tr ',' '\n' | grep -E '^semver:(patch|minor|major|none)$' | head -n1 | cut -d: -f2 || true)
+          if [ -z "$level" ]; then
+            echo "::error::Merged PR has no semver label."
+            exit 1
+          fi
+          echo "level=$level" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.level.outputs.level != 'none'
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.level.outputs.level != 'none'
+
+      - name: Test
+        if: steps.level.outputs.level != 'none'
+        run: |
+          scripts/test-bump.sh
+          cargo test --workspace
+          cargo test -p anda --all-features
+
+      - name: Bump, tag and release
+        if: steps.level.outputs.level != 'none'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEVEL: ${{ steps.level.outputs.level }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          version=$(scripts/bump.sh "$LEVEL")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore(release): v$version (#$PR_NUMBER)"
+          git tag "v$version"
+          git push origin main "v$version"
+          gh release create "v$version" --title "v$version" --generate-notes
