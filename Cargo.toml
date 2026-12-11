@@ -3,7 +3,7 @@ members = [".", "anda-derive", "examples/*"]
 
 [package]
 name = "anda"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Programs as graphs: atomic nodes connected declaratively by their outcomes."
 
@@ -15,7 +15,7 @@ serde = ["dep:serde"]
 async = []
 
 [dependencies]
-anda-derive = { path = "anda-derive", version = "0.1.0" }
+anda-derive = { path = "anda-derive", version = "0.2.0" }
 serde = { version = "1", features = ["derive"], optional = true }
 
 [dev-dependencies]
