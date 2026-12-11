@@ -260,3 +260,16 @@ cargo test -p anda --all-features    # also the async graph
 - Nodes are instantiated lazily on first visit and kept for the lifetime of the `Graph`, so they are shared across runs of the same graph.
 - Routers are opaque closures, so `Graph::describe` evaluates each one once per outcome (using `Outcome::ALL`, from `#[derive(Outcome)]`) to recover the edges. Routers must therefore be pure. Describing builds every node, unlike a run.
 - `Node::Outcome` must implement `Outcome` (derive it; it requires `Copy + Debug`). `Graph::run` records its `Debug` form in `Exit::outcome` only when the program ends; `Graph::step` records it on every step (`StepResult::Next::outcome`).
+
+## Releases
+
+Every pull request into `main` must carry exactly one label declaring its semver impact:
+
+| Label | Effect on merge |
+| --- | --- |
+| `semver:patch` | `x.y.Z+1`, new release |
+| `semver:minor` | `x.Y+1.0`, new release |
+| `semver:major` | `X+1.0.0`, new release |
+| `semver:none` | no version change, no release (docs, CI, tests) |
+
+On merge, a workflow runs the tests, bumps the version in `Cargo.toml` and `anda-derive/Cargo.toml` (including the `anda-derive` dependency pin), commits it, tags `vX.Y.Z` and creates a GitHub Release with generated notes. The example crates keep their own version.
